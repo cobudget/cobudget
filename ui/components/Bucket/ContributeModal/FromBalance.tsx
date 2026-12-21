@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import toast from "react-hot-toast";
 import { useMutation, gql } from "urql";
 import { FormattedMessage } from "react-intl";
@@ -36,7 +36,7 @@ const CONTRIBUTE_MUTATION = gql`
 
 const FromBalance = ({ currentUser, bucket, handleClose }) => {
   const [{ fetching: loading }, contribute] = useMutation(
-    CONTRIBUTE_MUTATION
+    CONTRIBUTE_MUTATION,
     // update(cache) {
     //   const topLevelQueryData = cache.readQuery({
     //     query: TOP_LEVEL_QUERY,
@@ -62,30 +62,20 @@ const FromBalance = ({ currentUser, bucket, handleClose }) => {
   );
 
   const [inputValue, setInputValue] = useState("");
-  const [availableBalance, setAvailableBalance] = useState(
-    currentUser.currentCollMember.balance / 100
-  );
   const amount = Math.round(Number(inputValue) * 100);
-
-  useEffect(() => {
-    setAvailableBalance(
-      currentUser.currentCollMember.balance / 100 -
-        parseFloat(inputValue || "0")
-    );
-  }, [inputValue, currentUser.currentCollMember.balance]);
-
+  const memberBalance = currentUser.currentCollMember.balance;
+  const availableBalance = (memberBalance - amount) / 100;
   const amountToMaxGoal =
     Math.max(bucket.minGoal, bucket.maxGoal) - bucket.totalContributions;
-
-  const memberBalance = currentUser.currentCollMember.balance;
-
-  const max = bucket.round.maxAmountToBucketPerUser
-    ? Math.min(
-        amountToMaxGoal,
-        memberBalance,
-        bucket.round.maxAmountToBucketPerUser
-      )
-    : Math.min(amountToMaxGoal, memberBalance);
+  const memberLimit = bucket.round.maxAmountToBucketPerUser;
+  const remainingLimit = memberLimit
+    ? memberLimit - (bucket.totalContributionsFromCurrentMember ?? 0)
+    : Infinity;
+  const max = Math.max(
+    0,
+    Math.min(amountToMaxGoal, memberBalance, remainingLimit),
+  );
+  const canContribute = amount > 0 && amount <= max;
 
   return (
     <>
@@ -99,16 +89,16 @@ const FromBalance = ({ currentUser, bucket, handleClose }) => {
           <FormattedMessage defaultMessage="Insufficient balance" />
         )}
       </p>
-      {bucket.round.maxAmountToBucketPerUser && (
+      {!!memberLimit && (
         <p className="text-sm text-gray-600 my-2">
-          <FormattedMessage defaultMessage="Max." />{" "}
-          {bucket.round.maxAmountToBucketPerUser / 100} {bucket.round.currency}{" "}
-          to one {process.env.BUCKET_NAME_SINGULAR}
+          <FormattedMessage defaultMessage="Max." /> {max / 100}{" "}
+          {bucket.round.currency}
         </p>
       )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (!canContribute) return;
           contribute({
             roundId: bucket.round.id,
             bucketId: bucket.id,
@@ -121,7 +111,7 @@ const FromBalance = ({ currentUser, bucket, handleClose }) => {
                 toast.success(
                   `You contributed ${amount / 100} ${
                     bucket.round.currency
-                  } to this ${process.env.BUCKET_NAME_SINGULAR}!`
+                  } to this ${process.env.BUCKET_NAME_SINGULAR}!`,
                 );
               }
               handleClose();
@@ -151,7 +141,7 @@ const FromBalance = ({ currentUser, bucket, handleClose }) => {
           fullWidth
           color={bucket.round.color}
           loading={loading}
-          disabled={inputValue === "" || availableBalance < 0}
+          disabled={!canContribute}
           className="my-2"
         >
           <FormattedMessage defaultMessage="Fund" />
