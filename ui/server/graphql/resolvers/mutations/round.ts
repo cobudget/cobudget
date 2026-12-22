@@ -9,12 +9,11 @@ import {
   getExpensesCount,
   getExpensesIds,
   getProject,
-  getRoundFundingStatuses,
+  getFundingBucketsWhere,
   getRoundMember,
   isCollAdmin,
   isCollOrGroupAdmin,
   roundMemberBalance,
-  statusTypeToQuery,
   stripeIsConnected,
 } from "../helpers";
 import { verify } from "server/utils/jwt";
@@ -47,7 +46,6 @@ import {
 } from "server/utils/expenses";
 import isGroupSubscriptionActive from "../helpers/isGroupSubscriptionActive";
 import activityLog from "utils/activity-log";
-import { Prisma } from "@prisma/client";
 import { membersLimit } from '../types/Round';
 
 export const createRound = async (
@@ -1364,16 +1362,8 @@ export const resetRoundFunding = async (_, { roundId }, { user, ss }) => {
   });
   const allocationIds = allocations.map((allocation) => allocation.id);
 
-  const fundingStatus = await getRoundFundingStatuses({ roundId });
-  const statusFilter = ["FUNDED", "COMPLETED"]
-    .map((s) => statusTypeToQuery(s, fundingStatus))
-    .filter((s) => s);
-
   const buckets = await prisma.bucket.findMany({
-    where: {
-      roundId,
-      OR: statusFilter as Array<Prisma.BucketWhereInput>,
-    },
+    where: await getFundingBucketsWhere(roundId),
   });
   const bucketIds = buckets.map(({ id }) => id);
 

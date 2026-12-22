@@ -1,4 +1,3 @@
-import { Prisma } from "@prisma/client";
 import dayjs from "dayjs";
 import { combineResolvers } from "graphql-resolvers";
 import { getGroup } from "server/controller";
@@ -11,11 +10,11 @@ import {
   bucketTotalContributions,
   getCollective,
   getProject,
-  getRoundFundingStatuses,
+  getBucketStatusFilters,
+  getFundingBucketsWhere,
   isCollAdmin,
   isCollOrGroupAdmin,
   isGrantingOpen,
-  statusTypeToQuery,
   stripeIsConnected as stripeIsConnectedHelper,
 } from "../helpers";
 import isGroupSubscriptionActive from "../helpers/isGroupSubscriptionActive";
@@ -201,111 +200,14 @@ export const group = async (round, _, { user, ss }) => {
 };
 
 export const bucketStatusCount = async (round, _, { user }) => {
-  const currentMember = await prisma.roundMember.findFirst({
-    where: {
-      userId: user?.id ?? "undefined",
-      roundId: round.id,
-    },
-  });
-
-  const isAdminOrGuide =
-    currentMember && (currentMember.isAdmin || currentMember.isModerator);
-
-  const fundingStatus = await getRoundFundingStatuses({ roundId: round.id });
-
-  return {
-    PENDING_APPROVAL: await prisma.bucket.count({
-      where: {
-        roundId: round.id,
-        ...statusTypeToQuery("PENDING_APPROVAL", fundingStatus),
-        ...(!isAdminOrGuide &&
-          (currentMember
-            ? {
-                OR: [
-                  { publishedAt: { not: null } },
-                  { cocreators: { some: { id: currentMember.id } } },
-                ],
-              }
-            : { publishedAt: { not: null } })),
-      },
-    }),
-    OPEN_FOR_FUNDING: await prisma.bucket.count({
-      where: {
-        roundId: round.id,
-        ...statusTypeToQuery("OPEN_FOR_FUNDING", fundingStatus),
-        ...(!isAdminOrGuide &&
-          (currentMember
-            ? {
-                OR: [
-                  { publishedAt: { not: null } },
-                  { cocreators: { some: { id: currentMember.id } } },
-                ],
-              }
-            : { publishedAt: { not: null } })),
-      },
-    }),
-    FUNDED: await prisma.bucket.count({
-      where: {
-        roundId: round.id,
-        ...statusTypeToQuery("FUNDED", fundingStatus),
-        ...(!isAdminOrGuide &&
-          (currentMember
-            ? {
-                OR: [
-                  { publishedAt: { not: null } },
-                  { cocreators: { some: { id: currentMember.id } } },
-                ],
-                AND: { approvedAt: { not: null } },
-              }
-            : { publishedAt: { not: null } })),
-      },
-    }),
-    CANCELED: await prisma.bucket.count({
-      where: {
-        roundId: round.id,
-        ...statusTypeToQuery("CANCELED", fundingStatus),
-        ...(!isAdminOrGuide &&
-          (currentMember
-            ? {
-                OR: [
-                  { publishedAt: { not: null } },
-                  { cocreators: { some: { id: currentMember.id } } },
-                ],
-              }
-            : { publishedAt: { not: null } })),
-      },
-    }),
-    IDEA: await prisma.bucket.count({
-      where: {
-        roundId: round.id,
-        ...statusTypeToQuery("IDEA", fundingStatus),
-        ...(!isAdminOrGuide &&
-          (currentMember
-            ? {
-                OR: [
-                  { publishedAt: { not: null } },
-                  { cocreators: { some: { id: currentMember.id } } },
-                ],
-              }
-            : { publishedAt: { not: null } })),
-      },
-    }),
-    COMPLETED: await prisma.bucket.count({
-      where: {
-        roundId: round.id,
-        ...statusTypeToQuery("COMPLETED", fundingStatus),
-        ...(!isAdminOrGuide &&
-          (currentMember
-            ? {
-                OR: [
-                  { publishedAt: { not: null } },
-                  { cocreators: { some: { id: currentMember.id } } },
-                ],
-              }
-            : { publishedAt: { not: null } })),
-      },
-    }),
-  };
+  const filters = await getBucketStatusFilters(round.id, user?.id);
+  const counts = await Promise.all(
+    Object.entries(filters).map(async ([status, filter]) => [
+      status,
+      await prisma.bucket.count({ where: { roundId: round.id, ...filter } }),
+    ])
+  );
+  return Object.fromEntries(counts);
 };
 
 export const distributedAmount = async (round) => {
@@ -419,16 +321,8 @@ export const bucketsLimit = async (round) => {
   const group = await prisma.group.findUnique({ where: { id: round.groupId } });
   const status = group.slug === "c" ? "free" : "paid";
 
-  const fundingStatus = await getRoundFundingStatuses({ roundId: round.id });
-  const statusFilter = ["FUNDED", "COMPLETED"]
-    .map((s) => statusTypeToQuery(s, fundingStatus))
-    .filter((s) => s);
-
   const currentCount = await prisma.bucket.count({
-    where: {
-      roundId: round.id,
-      OR: statusFilter as Array<Prisma.BucketWhereInput>,
-    },
+    where: await getFundingBucketsWhere(round.id),
   });
 
   const limit = Math.max(

@@ -23,6 +23,10 @@ export default function StatusFilter({
       placeholder: intl.formatMessage({ defaultMessage: "Open for funding" }),
     },
     {
+      type: "PARTIAL_FUNDING",
+      placeholder: intl.formatMessage({ defaultMessage: "Partially funded" }),
+    },
+    {
       type: "FUNDED",
       placeholder: intl.formatMessage({ defaultMessage: "Funded" }),
     },
@@ -35,7 +39,12 @@ export default function StatusFilter({
       placeholder: intl.formatMessage({ defaultMessage: "Canceled" }),
     },
   ]
-    //.filter((item) => !!bucketStatusCount[item.type])
+    .filter(
+      (item) =>
+        item.type !== "PARTIAL_FUNDING" ||
+        bucketStatusCount[item.type] ||
+        statusFilter.includes(item.type),
+    )
     .map((item) => ({
       type: item.type,
       value: statusFilter.includes && statusFilter.includes(item.type),
@@ -71,7 +80,7 @@ export default function StatusFilter({
                       if (item.value) {
                         // remove from filter
                         const statusList = statusFilter.filter(
-                          (status) => status !== item.type
+                          (status) => status !== item.type,
                         );
                         if (statusList.length === 0) {
                           onChangeStatus(["HIDE_ALL"]);

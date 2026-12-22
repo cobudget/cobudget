@@ -3,11 +3,7 @@ import SeededShuffle from "seededshuffle";
 import discourse from "../../../lib/discourse";
 import prisma from "../../../prisma";
 import subscribers from "../../../subscribers/discourse.subscriber";
-import {
-  canViewRound,
-  getRoundFundingStatuses,
-  statusTypeToQuery,
-} from "../helpers";
+import { canViewRound, getBucketStatusFilters } from "../helpers";
 import { getStarredBuckets } from "../helpers/bucket";
 
 const { groupHasDiscourse, generateComment } = subscribers;
@@ -49,43 +45,13 @@ export const bucketsPage = async (
       deleted: { not: true },
     },
   });
-  const fundingStatus = await getRoundFundingStatuses({ roundId: round.id });
-  const currentMember = await prisma.roundMember.findFirst({
-    where: {
-      userId: user?.id ?? "undefined",
-      round: { slug: roundSlug, group: { slug: groupSlug ?? "c" } },
-    },
-  });
-
-  const isAdminOrGuide =
-    currentMember && (currentMember.isAdmin || currentMember.isModerator);
-
-  const statusFilter = status
-    .map((s) => statusTypeToQuery(s, fundingStatus))
-    .filter((s) => s);
-  // If canceled in not there in the status filter, explicitly unselect canceled buckets
-  const showCanceled = status.indexOf("CANCELED") === -1;
-  const showDraft = status.indexOf("PENDING_APPROVAL") !== -1;
-
-  // If a user is not an admin or moderator, then dont return all draft buckets
-  // Instead return the draft buckets which are created by the current user
-  if (showDraft && !isAdminOrGuide) {
-    statusFilter.forEach((filter) => {
-      if (filter.publishedAt === null) {
-        filter.publishedAt = { not: null };
-      }
-    });
-    if (currentMember) {
-      statusFilter.push({ cocreators: { some: { id: currentMember?.id } } });
-    }
-  }
+  const selected = status ?? [];
+  const filters = await getBucketStatusFilters(round.id, user?.id, selected);
 
   const buckets = await prisma.bucket.findMany({
     where: {
-      round: { slug: roundSlug, group: { slug: groupSlug ?? "c" } },
-      deleted: { not: true },
-      OR: statusFilter,
-      ...(showCanceled && { canceledAt: null }),
+      roundId: round.id,
+      OR: selected.map((s) => filters[s]).filter(Boolean),
       ...(textSearchTerm && {
         title: { contains: textSearchTerm, mode: "insensitive" },
       }),
