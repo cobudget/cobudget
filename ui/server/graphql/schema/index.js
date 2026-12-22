@@ -518,6 +518,7 @@ const schema = gql`
   type BucketStatusCount {
     PENDING_APPROVAL: Int!
     OPEN_FOR_FUNDING: Int!
+    PARTIAL_FUNDING: Int!
     FUNDED: Int!
     CANCELED: Int!
     COMPLETED: Int!

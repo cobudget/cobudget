@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import dayjs from "dayjs";
 import { skip } from "graphql-resolvers";
 import fetch from "node-fetch";
@@ -274,95 +275,114 @@ export function isGrantingOpen(round) {
   return grantingHasOpened && !grantingHasClosed;
 }
 
-export function statusTypeToQuery(
-  statusType,
-  fundingStatus: { hasStarted: boolean; hasEnded: boolean }
-) {
-  const isFundingOpen = fundingStatus.hasStarted && !fundingStatus.hasEnded;
-  switch (statusType) {
-    case "PENDING_APPROVAL":
-      return {
-        publishedAt: null,
-        approvedAt: null,
-        deleted: false,
-        canceledAt: null,
-      };
-    case "IDEA": {
-      const filter = {
-        publishedAt: { not: null },
-        approvedAt: null,
-        fundedAt: null,
-        completedAt: null,
-        canceledAt: null,
-        deleted: false,
-      };
-      if (!fundingStatus.hasStarted) {
-        return {
-          OR: [
-            filter,
-            {
-              publishedAt: { not: null },
-              approvedAt: { not: null },
-              fundedAt: null,
-              completedAt: null,
-              canceledAt: null,
-              deleted: false,
-            },
-          ],
-        };
-      }
-      return filter;
-    }
-    case "OPEN_FOR_FUNDING":
-      return {
-        ...(isFundingOpen
-          ? { approvedAt: { not: null } }
-          : {
-              AND: [{ approvedAt: { not: null } }, { approvedAt: null }],
-            }),
-        fundedAt: null,
-        completedAt: null,
-        canceledAt: null,
-        deleted: false,
-      };
-    case "FUNDED": {
-      const filter = {
-        fundedAt: { not: null },
-        canceledAt: null,
-        completedAt: null,
-        deleted: false,
-      };
-      if (fundingStatus.hasEnded) {
-        return {
-          OR: [
-            filter,
-            {
-              approvedAt: { not: null },
-              fundedAt: null,
-              canceledAt: null,
-              completedAt: null,
-              deleted: false,
-              publishedAt: { not: null },
-            },
-          ],
-        };
-      }
-      return filter;
-    }
-    case "CANCELED":
-      return {
-        canceledAt: { not: null },
-        deleted: false,
-      };
-    case "COMPLETED":
-      return {
-        publishedAt: { not: null },
-        completedAt: { not: null },
-        deleted: false,
-      };
-    default:
-      return false;
+const funded = {
+  fundedAt: { not: null },
+  canceledAt: null,
+  completedAt: null,
+  deleted: false,
+};
+
+const completed = {
+  publishedAt: { not: null },
+  completedAt: { not: null },
+  deleted: false,
+};
+
+const undecided = {
+  fundedAt: null,
+  completedAt: null,
+  canceledAt: null,
+  deleted: false,
+};
+
+// Limits and funding resets also include approved buckets after the deadline,
+// even when they never reached their goal.
+export async function getFundingBucketsWhere(
+  roundId: string,
+): Promise<Prisma.BucketWhereInput> {
+  const { hasEnded } = await getRoundFundingStatuses({ roundId });
+  const buckets: Prisma.BucketWhereInput[] = [funded, completed];
+  if (hasEnded) {
+    buckets.push({
+      ...undecided,
+      publishedAt: { not: null },
+      approvedAt: { not: null },
+    });
   }
+  return { roundId, OR: buckets };
+}
+
+export async function getBucketStatusFilters(
+  roundId: string,
+  userId: string | undefined,
+  statuses?: string[],
+): Promise<Record<string, Prisma.BucketWhereInput>> {
+  const { hasStarted, hasEnded } = await getRoundFundingStatuses({ roundId });
+  const member = userId
+    ? await prisma.roundMember.findUnique({
+        where: { userId_roundId: { userId, roundId } },
+        select: { id: true, isModerator: true, isAdmin: true },
+      })
+    : null;
+  const published = { publishedAt: { not: null } };
+  let visibility: Prisma.BucketWhereInput = published;
+  if (member?.isAdmin || member?.isModerator) {
+    visibility = {};
+  } else if (member) {
+    visibility = {
+      OR: [published, { cocreators: { some: { id: member.id } } }],
+    };
+  }
+
+  // Match Bucket.status without querying contributions for each bucket.
+  let partialIds: string[] = [];
+  if (
+    hasEnded &&
+    (!statuses ||
+      statuses.includes("IDEA") ||
+      statuses.includes("PARTIAL_FUNDING"))
+  ) {
+    const positiveTotals = await prisma.contribution.groupBy({
+      by: ["bucketId"],
+      where: { roundId, deleted: null },
+      having: { amount: { _sum: { gt: 0 } } },
+    });
+    partialIds = positiveTotals.map(({ bucketId }) => bucketId);
+  }
+
+  const approved = { approvedAt: { not: null } };
+  const idea: Prisma.BucketWhereInput = { ...undecided, ...published };
+  if (hasEnded) {
+    idea.OR = [{ approvedAt: null }, { id: { notIn: partialIds } }];
+  } else if (hasStarted) {
+    idea.approvedAt = null;
+  }
+
+  const filters: Record<string, Prisma.BucketWhereInput> = {
+    PENDING_APPROVAL: { ...undecided, publishedAt: null, approvedAt: null },
+    IDEA: idea,
+    OPEN_FOR_FUNDING:
+      hasStarted && !hasEnded
+        ? { ...undecided, ...approved }
+        : { id: { in: [] } },
+    PARTIAL_FUNDING: {
+      ...undecided,
+      ...published,
+      ...approved,
+      id: { in: partialIds },
+    },
+    FUNDED: funded,
+    CANCELED: { canceledAt: { not: null }, deleted: false },
+    COMPLETED: completed,
+  };
+
+  // Keep visibility separate from the OR conditions used to match ideas.
+  return Object.fromEntries(
+    Object.entries(filters).map(([status, filter]) => [
+      status,
+      { ...filter, AND: visibility },
+    ]),
+  );
 }
 
 export async function canViewRound({ round, user }) {

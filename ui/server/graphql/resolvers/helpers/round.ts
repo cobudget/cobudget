@@ -1,6 +1,5 @@
 import prisma from "server/prisma";
-import { getRoundFundingStatuses, statusTypeToQuery } from ".";
-import { Prisma } from "@prisma/client";
+import { getFundingBucketsWhere } from ".";
 
 export const isBucketLimitOver = async ({ roundId }) => {
   const round = await prisma.round.findUnique({
@@ -18,16 +17,8 @@ export const isBucketLimitOver = async ({ roundId }) => {
     return;
   }
 
-  const fundingStatus = await getRoundFundingStatuses({ roundId });
-  const statusFilter = ["FUNDED", "COMPLETED"]
-    .map((s) => statusTypeToQuery(s, fundingStatus))
-    .filter((s) => s);
-
   const currentCount = await prisma.bucket.count({
-    where: {
-      roundId,
-      OR: statusFilter as Array<Prisma.BucketWhereInput>,
-    },
+    where: await getFundingBucketsWhere(roundId),
   });
 
   const limit = Math.max(

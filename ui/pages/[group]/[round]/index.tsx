@@ -88,6 +88,7 @@ export const ROUND_PAGE_QUERY = gql`
       bucketStatusCount {
         PENDING_APPROVAL
         OPEN_FOR_FUNDING
+        PARTIAL_FUNDING
         IDEA
         FUNDED
         CANCELED
@@ -594,11 +595,9 @@ const getStandardFilter = (bucketStatusCount) => {
     if (bucketStatusCount["IDEA"]) stdFilter.push("IDEA");
   } else {
     // otherwise show every other
-    const statusNames = Object.keys(bucketStatusCount);
-    const values = Object.values(bucketStatusCount);
-    stdFilter = statusNames
-      //.filter((status, i) => !!values[i])
-      .filter((status) => status !== "__typename");
+    stdFilter = Object.keys(bucketStatusCount).filter(
+      (status) => status !== "__typename" && status !== "PARTIAL_FUNDING"
+    );
   }
   return stdFilter;
 };
